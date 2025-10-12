@@ -1,158 +1,151 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+
 public class PlayerController : MonoBehaviour
 {
     private CharacterController _controller;
+    private PlayerInput _playerInput;
 
     private InputAction _moveAction;
+    private InputAction _lookAction;
+    private InputAction _jumpAction;
+    private InputAction _dashAction;
+    private InputAction _aimAction;
 
     private Vector2 _moveInput;
-    private InputAction _jumpAction;
-
-    private InputAction _lookAction;
     private Vector2 _lookInput;
+    private Vector3 _playerGravity;
 
-    [SerializeField] private float _movementSpeed = 5;
-    [SerializeField] private float _jumpHeight = 2;
-
+    
+    [SerializeField] private float _movementSpeed = 5f;
     [SerializeField] private float _smoothTime = 0.2f;
 
-    private float _turnSmoothVelcity;   
+    
+    [SerializeField] private float _jumpHeight = 2f;
+    [SerializeField] private float _dashForce = 8f;
 
-    //gravedad
-
+    
     [SerializeField] private float _gravity = -9.81f;
-   
-    [SerializeField] private Vector3 _playerGravity;
 
-    //groundsensor
+    
+    [SerializeField] private Transform _sensor;
+    [SerializeField] private LayerMask _groundLayer;
+    [SerializeField] private float _sensorRadius = 0.2f;
 
-    [SerializeField] Transform _sensor;
+    private float _turnSmoothVelocity;
+    private Transform _mainCamera;
 
-    [SerializeField] LayerMask _groundLayer;
-
-    [SerializeField] float _senesorRadius;
-
-    private Transform _maincamera;
-
-    void Awake()
+    private void Awake()
     {
-        _controller = GetComponent <CharacterController>();
-        _moveAction = InputSystem.actions["Move"];
-        _jumpAction = InputSystem.actions["Jump"];
-        _lookAction = InputSystem.actions["Look"];
+        _controller = GetComponent<CharacterController>();
+        _playerInput = GetComponent<PlayerInput>();
 
-        _maincamera = Camera.main.transform;
-    }
-    void Start()
-    {
-        
+        if (_playerInput == null)
+        {
+            Debug.LogError("⚠️ No se encontró PlayerInput. Asegúrate de agregarlo al objeto del jugador.");
+            enabled = false;
+            return;
+        }
+
+        // Obtener el mapa de acciones "Player"
+        var playerMap = _playerInput.actions.FindActionMap("Player", true);
+
+        // Asignar acciones
+        _moveAction = playerMap.FindAction("Move", true);
+        _lookAction = playerMap.FindAction("Look", true);
+        _jumpAction = playerMap.FindAction("Jump", false);
+        _dashAction = playerMap.FindAction("Dash", false);
+        _aimAction = playerMap.FindAction("Aim", false);
+
+        _mainCamera = Camera.main.transform;
     }
 
-    // Update is called once per frame
-    void Update()
+    private void Update()
     {
         _moveInput = _moveAction.ReadValue<Vector2>();
         _lookInput = _lookAction.ReadValue<Vector2>();
 
-       // MovimientoCutre();
-       //Movimiento2();
-       Movement();
+        if (_aimAction != null && _aimAction.IsInProgress())
+            AimMovement();
+        else
+            Movement();
 
-        if(_jumpAction.WasPressedThisFrame() && IsGrounded())
-        {
+        if (_jumpAction != null && _jumpAction.WasPressedThisFrame() && IsGrounded())
             Jump();
-        }
-        Gravity();
+
+        if (_dashAction != null && _dashAction.WasPressedThisFrame())
+            Dash();
+
+        ApplyGravity();
     }
 
-    void Movement()
-    {
-         Vector3 direction = new Vector3(_moveInput.x, 0, _moveInput.y);
-
-        if(direction != Vector3.zero)
-        {
-            float targetAngle = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg + _maincamera.eulerAngles.y; // para que el personaje gire la cabeza
-            float smoothAngle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref _turnSmoothVelcity, _smoothTime);
-            transform.rotation = Quaternion.Euler(0, smoothAngle, 0);
-
-            Vector3 moveDirection = Quaternion.Euler(0, targetAngle, 0) * Vector3.forward;
-
-            _controller.Move(moveDirection.normalized * _movementSpeed * Time.deltaTime);
-        }
-    }
-
-    void Movimiento2()
+    
+    private void Movement()
     {
         Vector3 direction = new Vector3(_moveInput.x, 0, _moveInput.y);
 
-        Ray ray = Camera.main.ScreenPointToRay(_lookInput);
-        RaycastHit hit;
-        if(Physics.Raycast(ray, out hit, Mathf.Infinity))
+        if (direction.magnitude >= 0.1f)
         {
-            Vector3 playerforward = hit.point - transform.position;
-            playerforward.y = 0;
-            transform.forward = playerforward;
-        }
+            float targetAngle = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg + _mainCamera.eulerAngles.y;
+            float angle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref _turnSmoothVelocity, _smoothTime);
+            transform.rotation = Quaternion.Euler(0, angle, 0);
 
-        if(direction != Vector3.zero)
-        {
-            _controller.Move(direction.normalized * _movementSpeed * Time.deltaTime);
+            Vector3 moveDir = Quaternion.Euler(0, targetAngle, 0) * Vector3.forward;
+            _controller.Move(moveDir.normalized * _movementSpeed * Time.deltaTime);
         }
     }
 
-    void MovimientoCutre()
+    
+    private void AimMovement()
     {
-        
-
         Vector3 direction = new Vector3(_moveInput.x, 0, _moveInput.y);
 
-        if(direction != Vector3.zero)
-        {
-            float targetAngle = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg; // para que el personaje gire la cabeza
-            float smoothAngle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref _turnSmoothVelcity, _smoothTime);
-            transform.rotation = Quaternion.Euler(0, smoothAngle, 0);
+        float smoothAngle = Mathf.SmoothDampAngle(transform.eulerAngles.y, _mainCamera.eulerAngles.y, ref _turnSmoothVelocity, _smoothTime);
+        transform.rotation = Quaternion.Euler(0, smoothAngle, 0);
 
-            _controller.Move(direction.normalized * _movementSpeed * Time.deltaTime);
+        if (direction.magnitude >= 0.1f)
+        {
+            Vector3 moveDir = Quaternion.Euler(0, _mainCamera.eulerAngles.y, 0) * direction;
+            _controller.Move(moveDir.normalized * _movementSpeed * Time.deltaTime);
         }
     }
 
-        
+    
+    private void Jump()
+    {
+        _playerGravity.y = Mathf.Sqrt(_jumpHeight * -2f * _gravity);
+    }
+
+
+    private void Dash()
+    {
+        Vector3 dashDir = transform.forward * _dashForce;
+        _controller.Move(dashDir * Time.deltaTime);
+    }
 
     
-    void Jump()
+    private void ApplyGravity()
     {
-        _playerGravity.y = Mathf.Sqrt(_jumpHeight * -2 * _gravity);
+        if (IsGrounded() && _playerGravity.y < 0)
+            _playerGravity.y = -2f;
 
+        _playerGravity.y += _gravity * Time.deltaTime;
         _controller.Move(_playerGravity * Time.deltaTime);
     }
+
     
-    void Gravity()
+    private bool IsGrounded()
     {
-        if(!IsGrounded())
+        return Physics.CheckSphere(_sensor.position, _sensorRadius, _groundLayer);
+    }
+
+    private void OnDrawGizmosSelected()
+    {
+        if (_sensor != null)
         {
-            _playerGravity.y += _gravity * Time.deltaTime;
+            Gizmos.color = Color.green;
+            Gizmos.DrawWireSphere(_sensor.position, _sensorRadius);
         }
-        else if(IsGrounded() && _playerGravity.y < -2)
-        {
-            _playerGravity.y = _gravity;
-        }
-
-        _controller.Move(_playerGravity * Time.deltaTime);
     }
-    
-
-    bool IsGrounded()
-    {
-        return Physics.CheckSphere(_sensor.position, _senesorRadius, _groundLayer);
-    }
-
-
-    void OnDrawGizmos()
-    {
-        Gizmos.color = Color.green;
-        Gizmos.DrawWireSphere(_sensor.position, _senesorRadius);
-    }
-    
 }
